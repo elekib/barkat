@@ -538,6 +538,16 @@ export function updateRow(db: Db, kind: RowKind, id: number, values: RowValues):
   if (kind === "bank" && typeof values.name === "string") {
     before = db.prepare("SELECT b.name AS name, m.space_id AS spaceId, b.month_id AS monthId FROM banks b JOIN months m ON m.id = b.month_id WHERE b.id = ?").get(id) as typeof before;
   }
+  if (kind === "income" && typeof values.date === "string") {
+    // A paycheck moved off its payday becomes an entry of its own, and the payday it left is remembered as
+    // removed. Otherwise the schedule would see that payday empty and add the paycheck a second time.
+    // Moved back onto a payday, it is matched and linked again like any hand-entered paycheck.
+    const made = db.prepare("SELECT schedule_id AS scheduleId, date FROM incomes WHERE id = ?").get(id) as { scheduleId: number | null; date: string } | undefined;
+    if (made?.scheduleId != null && made.date !== values.date) {
+      db.prepare("INSERT OR IGNORE INTO schedule_skips (schedule_id, date) VALUES (?, ?)").run(made.scheduleId, made.date);
+      db.prepare("UPDATE incomes SET schedule_id = NULL WHERE id = ?").run(id);
+    }
+  }
   const sql = `UPDATE ${table} SET ${entries.map(([c]) => `${c} = ?`).join(", ")} WHERE id = ?`;
   db.prepare(sql).run(...entries.map(([, v]) => v), id);
   if (before && typeof values.name === "string" && values.name.trim().toLowerCase() !== before.name.trim().toLowerCase()) {

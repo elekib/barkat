@@ -4,6 +4,12 @@ Follows [Semantic Versioning](https://semver.org/). Before 1.0.0 a minor bump ma
 
 ## [Unreleased]
 
+### Added
+- Sort any table by a column: select a heading in Accounts, Bills, One-off payments, Income or the year view's Month by month table to sort ascending, again for descending, and a third time to go back to the table's own order. Blank values always go last, statuses sort in their workflow order (None, Pending, Payment Made, Paid), and each table remembers its sort in this browser, so it stays when the page reloads or another month opens.
+
+### Fixed
+- Changing the date of a paycheck added by an income schedule no longer adds the paycheck a second time. The schedule saw its payday empty and filled it again on the next page load; now the moved paycheck becomes an entry of its own and the payday it left counts as removed. Moved back onto a payday, it links to the schedule again. Duplicates made before this fix stay until deleted.
+
 ## [0.1.0] - 2026-11-28
 
 First public release.
