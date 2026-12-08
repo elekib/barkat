@@ -1,14 +1,17 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { MdAccountBalanceWallet, MdBarChart, MdChevronLeft, MdChevronRight, MdEvent, MdSavings, MdSouthWest, MdNorthEast, MdTableChart } from "react-icons/md";
 import { Collapsible } from "@/components/Collapsible";
 import { IconChip } from "@/components/IconChip";
+import { SortButton } from "@/components/SortButton";
 import { Tile } from "@/components/charts/Charts";
 import { YearChart } from "@/components/charts/YearChart";
 import { YearPicker } from "@/components/YearPicker";
 import { card } from "@/components/ui";
 import { insightsLink } from "@/lib/budget/insights";
 import { formatMoney } from "@/lib/budget/money";
+import { parseSort, sortCookie, sortRows, type Getters, type Sort } from "@/lib/budget/sort";
 import { currentYm, monthLabel } from "@/lib/budget/months";
 import { isYear, yearInputs, yearView, yearsWithData, type YearMonth } from "@/lib/budget/year";
 import { requireUser } from "@/lib/auth/session";
@@ -59,6 +62,16 @@ export default async function YearPage({ params }: { params: Promise<{ spaceId: 
   const gain = view.totals.saved >= 0;
   const avg = view.average;
   const tableId = "year-table";
+  // Months without data sort last, whichever way, since their figures are blanks.
+  const figure = (key: "income" | "spending" | "saved") => (m: YearMonth) => (m.status === "data" ? m[key] : null);
+  const yearGetters: Getters<YearMonth> = {
+    month: (m) => m.ym,
+    income: figure("income"),
+    spending: figure("spending"),
+    saved: figure("saved"),
+    cushion: (m) => (m.status === "data" ? m.cushion : null),
+  };
+  const sort = parseSort((await cookies()).get(sortCookie("year"))?.value, Object.keys(yearGetters));
 
   return (
     <>
@@ -155,15 +168,15 @@ export default async function YearPage({ params }: { params: Promise<{ spaceId: 
                 <caption className="sr-only">{`${year} by month: income, spending, saved and end-of-month cushion`}</caption>
                 <thead>
                   <tr className="border-b border-line text-[0.6875rem] font-semibold uppercase tracking-wider text-muted">
-                    <th scope="col" className="py-2 pr-3 text-left">Month</th>
-                    <th scope="col" className="px-2 py-2 text-right">Income</th>
-                    <th scope="col" className="px-2 py-2 text-right">Spending</th>
-                    <th scope="col" className="px-2 py-2 text-right">Saved</th>
-                    <th scope="col" className="py-2 pl-2 text-right">Cushion</th>
+                    <SortTh sort={sort} column="month" label="Month" className="py-2 pr-3 text-left" />
+                    <SortTh sort={sort} column="income" label="Income" className="px-2 py-2 text-right" />
+                    <SortTh sort={sort} column="spending" label="Spending" className="px-2 py-2 text-right" />
+                    <SortTh sort={sort} column="saved" label="Saved" className="px-2 py-2 text-right" />
+                    <SortTh sort={sort} column="cushion" label="Cushion" className="py-2 pl-2 text-right" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {view.months.map((m) => (
+                  {sortRows(view.months, sort, yearGetters).map((m) => (
                     <MonthRow key={m.ym} m={m} spaceId={spaceId} />
                   ))}
                 </tbody>
@@ -195,6 +208,16 @@ export default async function YearPage({ params }: { params: Promise<{ spaceId: 
         </>
       )}
     </>
+  );
+}
+
+/** A column heading that sorts the month-by-month table, and tells assistive tech which way it is sorted. */
+function SortTh({ sort, column, label, className }: { sort: Sort; column: string; label: string; className: string }) {
+  const dir = sort?.key === column ? sort.dir : null;
+  return (
+    <th scope="col" aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : undefined} className={className}>
+      <SortButton table="year" column={column} label={label} sort={sort} align={className.includes("text-right") ? "r" : "l"} />
+    </th>
   );
 }
 

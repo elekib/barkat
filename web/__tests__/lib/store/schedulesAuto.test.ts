@@ -11,6 +11,7 @@ import {
   rebuildSchedulePaydays,
   loadMonth,
   syncSchedules,
+  updateRow,
   updateSchedule,
 } from "@/lib/store";
 
@@ -192,5 +193,41 @@ describe("rebuilding the schedule paychecks", () => {
     rebuildSchedulePaydays(db, space, "2026-07");
     expect(loadMonth(db, month).incomes[0].amount).toBe(c(1));
     expect(loadMonth(db, july).incomes[0].amount).toBe(c(500));
+  });
+});
+
+describe("moving a paycheck to another date", () => {
+  it("moves the row instead of adding a new one on the old payday", () => {
+    const { db, space, month } = setup();
+    addSchedule(db, space, { label: "Paycheck", amount: c(500), frequency: "weekly", anchor: "2026-06-05" });
+    applySchedules(db, space, month, "2026-06");
+    const [first] = loadMonth(db, month).incomes;
+    updateRow(db, "income", first.id, { date: "2026-06-03" });
+    expect(applySchedules(db, space, month, "2026-06")).toBe(0);
+    expect(loadMonth(db, month).incomes.map((i) => i.date)).toEqual(["2026-06-03", "2026-06-12", "2026-06-19", "2026-06-26"]);
+  });
+
+  it("keeps the moved paycheck when the schedule is renamed", () => {
+    const { db, space, month } = setup();
+    const id = addSchedule(db, space, { label: "Paycheck", amount: c(500), frequency: "weekly", anchor: "2026-06-05" });
+    applySchedules(db, space, month, "2026-06");
+    const [first] = loadMonth(db, month).incomes;
+    updateRow(db, "income", first.id, { date: "2026-06-03" });
+    updateSchedule(db, id, { label: "Salary" });
+    syncSchedules(db, space, "2026-06");
+    expect(loadMonth(db, month).incomes.map((i) => i.date)).toEqual(["2026-06-03", "2026-06-12", "2026-06-19", "2026-06-26"]);
+  });
+
+  it("links it to the schedule again when it is moved back to its payday", () => {
+    const { db, space, month } = setup();
+    addSchedule(db, space, { label: "Paycheck", amount: c(500), frequency: "weekly", anchor: "2026-06-05" });
+    applySchedules(db, space, month, "2026-06");
+    const [first] = loadMonth(db, month).incomes;
+    updateRow(db, "income", first.id, { date: "2026-06-03" });
+    updateRow(db, "income", first.id, { date: "2026-06-05" });
+    applySchedules(db, space, month, "2026-06");
+    const incomes = loadMonth(db, month).incomes;
+    expect(incomes).toHaveLength(4);
+    expect(incomes[0].scheduleId).not.toBeNull();
   });
 });

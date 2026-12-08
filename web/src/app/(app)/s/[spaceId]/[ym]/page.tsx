@@ -1,5 +1,6 @@
 import { MdAccountBalance, MdAccountBalanceWallet, MdAdd, MdBarChart, MdBolt, MdDonutLarge, MdLabel, MdMoveToInbox, MdPayments, MdReceiptLong, MdSavings, MdShowChart, MdTaskAlt, MdCheckCircle, MdEvent, MdEventAvailable, MdWarningAmber, MdSwapVert, MdChevronLeft, MdChevronRight, MdClose, MdNorthEast, MdSchedule, MdInsights, MdTrendingDown, MdTrendingUp } from "react-icons/md";
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import type { IconType } from "react-icons";
@@ -16,6 +17,7 @@ import { CopyFromMonth } from "@/components/CopyFromMonth";
 import { ManageAccounts } from "@/components/ManageAccounts";
 import { ManageSchedules } from "@/components/ManageSchedules";
 import { MonthPicker } from "@/components/MonthPicker";
+import { SortButton } from "@/components/SortButton";
 import { AutoForm } from "@/components/AutoForm";
 import { Meter, RankedBars, SegmentedBar, Tile } from "@/components/charts/Charts";
 import { TrendChart } from "@/components/charts/TrendChart";
@@ -25,6 +27,7 @@ import { endBalance, outstanding } from "@/lib/budget/formulas";
 import { dueStatus, monthMetrics, type DueStatus } from "@/lib/budget/metrics";
 import { editableMoney, formatCompact, formatMoney } from "@/lib/budget/money";
 import { currentYm, dateInMonth, isYm, monthEnd, monthLabel, monthStart, shiftYm } from "@/lib/budget/months";
+import { parseSort, sortCookie, sortRows, type Sort, type SortTable, type SortValue } from "@/lib/budget/sort";
 import { summarize } from "@/lib/budget/summary";
 import { trend } from "@/lib/budget/trend";
 import { BILL_STATUSES, INCOME_STATUSES } from "@/lib/budget/types";
@@ -213,6 +216,61 @@ export default async function MonthPage({ params }: { params: Promise<Params> })
   const insightsBanner = report.latest === ym ? <InsightsBanner spaceId={spaceId} ym={ym} report={report} /> : null;
   const positive = summary.cushion > 0;
 
+  // Sortable columns. Each table remembers its sort in a cookie (see SortButton).
+  const jar = await cookies();
+  const bankName = (id: number | null) => (id === null ? null : rows.banks.find((b) => b.id === id)?.name || null);
+  const billRank = (s: string) => (BILL_STATUSES as readonly string[]).indexOf(s);
+  const incomeRank = (s: string) => (INCOME_STATUSES as readonly string[]).indexOf(s);
+  const changeOf = (id: number | null) => {
+    const bank = rows.banks.find((b) => b.id === id);
+    // In the bank's own terms, like the Balance beside it: Payment Made counts until it clears.
+    return bank?.opening === undefined ? null : bank.organic + bank.made - bank.opening;
+  };
+  const billCols: Column<(typeof rows.bills)[number]>[] = [
+    { label: "Bill", key: "name", get: (b) => b.name },
+    { label: "Status", key: "status", get: (b) => billRank(b.status) },
+    { label: "Paid from", key: "account", get: (b) => bankName(b.bankId) },
+    { label: "Projected", align: "r", key: "projected", get: (b) => b.projected },
+    { label: "Start bal.", align: "r", key: "start", get: (b) => b.startBalance },
+    { label: "End bal.", align: "r", key: "end", get: (b) => endBalance(b) },
+    { label: "To pay", align: "r", key: "topay", get: (b) => outstanding(b) },
+    { label: "Due", align: "c", key: "due", get: (b) => b.dueDay || null },
+    { label: "Sched.", align: "c", key: "sched", get: (b) => b.scheduledDay || null },
+    { label: "Interest", key: "interest", get: (b) => b.interest },
+    { label: "Notes", key: "notes", get: (b) => b.notes },
+  ];
+  const adhocCols: Column<(typeof rows.adHoc)[number]>[] = [
+    { label: "Payment", key: "name", get: (a) => a.name },
+    { label: "Status", key: "status", get: (a) => billRank(a.status) },
+    { label: "Paid from", key: "account", get: (a) => bankName(a.bankId) },
+    { label: "Amount", align: "r", key: "amount", get: (a) => a.projected },
+    { label: "Tag", key: "tag", get: (a) => a.tag },
+    { label: "Linked to", key: "linked", get: (a) => a.linkedTo },
+    { label: "Notes", key: "notes", get: (a) => a.notes },
+  ];
+  const incomeCols: Column<(typeof rows.incomes)[number]>[] = [
+    { label: "What", key: "label", get: (i) => i.label },
+    { label: "Date", key: "date", get: (i) => i.date },
+    { label: "Amount", align: "r", key: "amount", get: (i) => i.amount },
+    { label: "Into", key: "account", get: (i) => bankName(i.bankId) },
+    { label: "Status", key: "status", get: (i) => incomeRank(i.status) },
+  ];
+  const accountCols: Column<(typeof accounts)[number]>[] = [
+    { label: "Account", key: "name", get: (a) => a.name },
+    { label: "Balance", align: "r", key: "balance", get: (a) => a.balance },
+    { label: "This month", align: "r", key: "change", get: (a) => changeOf(a.id) },
+    { label: "+ Income", align: "r", key: "income", get: (a) => a.incomeToArrive },
+    { label: "− Bills", align: "r", key: "bills", get: (a) => a.billsToPay },
+    { label: "− One-offs", align: "r", key: "oneoffs", get: (a) => a.oneOffsToPay },
+    { label: "Cushion", align: "r", key: "cushion", get: (a) => a.cushion },
+  ];
+  const sorts = {
+    accounts: readSort(jar, "accounts", accountCols),
+    bills: readSort(jar, "bills", billCols),
+    oneoffs: readSort(jar, "oneoffs", adhocCols),
+    income: readSort(jar, "income", incomeCols),
+  };
+
   return (
     <>
       {header}
@@ -349,13 +407,10 @@ export default async function MonthPage({ params }: { params: Promise<Params> })
           }
         >
           <div className="-m-1 overflow-x-auto p-1">
-            <Head grid={gridOf("account", false)} labels={["Account", "Balance", "This month", "+ Income", "− Bills", "− One-offs", "Cushion"]} align="lrrrrrr" />
+            <Head grid={gridOf("account", false)} cols={accountCols} table="accounts" sort={sorts.accounts} />
             {accounts.length === 0 && <p className="px-2 py-2 text-sm text-muted">No accounts yet. Use Manage accounts to add one.</p>}
-            {accounts.map((a) => {
-              const opening = rows.banks.find((b) => b.id === a.id)?.opening;
-              const bank = rows.banks.find((b) => b.id === a.id);
-              // In the bank's own terms, like the Balance beside it: Payment Made counts until it clears.
-              const change = opening === undefined || !bank ? null : bank.organic + bank.made - opening;
+            {sortBy(accounts, sorts.accounts, accountCols).map((a) => {
+              const change = changeOf(a.id);
               return (
                 <div key={a.id ?? "none"} className={`${ROW} ${gridOf("account", false)} text-sm tabular-nums`}>
                   <span className="truncate px-2 font-medium">{a.name}</span>
@@ -380,8 +435,8 @@ export default async function MonthPage({ params }: { params: Promise<Params> })
       <h2 className="mb-3 text-lg font-semibold tracking-tight">{canEdit ? "Edit this month" : "This month in detail"}</h2>
 
       <Sheet id="bills" summary={`${rows.bills.length} · to pay ${formatMoney(summary.outstandingBills)}`} icon={MdReceiptLong} title="Bills" kind="bill" ctx={ctx} addLabel="Add bill" canEdit={canEdit} footer={<Total label="To pay" value={formatMoney(summary.outstandingBills)} />}>
-        <Head grid={gridOf("bill", canEdit)} labels={["Bill", "Status", "Paid from", "Projected", "Start bal.", "End bal.", "To pay", "Due", "Sched.", "Interest", "Notes"]} align="lllrrrrccll" bulk={canEdit ? { formId: "bulk-bill", noun: "bills" } : undefined} />
-        {rows.bills.map((b) => {
+        <Head grid={gridOf("bill", canEdit)} cols={billCols} table="bills" sort={sorts.bills} bulk={canEdit ? { formId: "bulk-bill", noun: "bills" } : undefined} />
+        {sortBy(rows.bills, sorts.bills, billCols).map((b) => {
           const item = { name: b.name, status: b.status, projected: b.projected, startBalance: b.startBalance };
           return (
             <Row
@@ -433,8 +488,8 @@ export default async function MonthPage({ params }: { params: Promise<Params> })
           </>
         }
       >
-        <Head grid={gridOf("adhoc", canEdit)} labels={["Payment", "Status", "Paid from", "Amount", "Tag", "Linked to", "Notes"]} align="lllrlll" bulk={canEdit ? { formId: "bulk-adhoc", noun: "one-off payments" } : undefined} />
-        {rows.adHoc.map((a) => (
+        <Head grid={gridOf("adhoc", canEdit)} cols={adhocCols} table="oneoffs" sort={sorts.oneoffs} bulk={canEdit ? { formId: "bulk-adhoc", noun: "one-off payments" } : undefined} />
+        {sortBy(rows.adHoc, sorts.oneoffs, adhocCols).map((a) => (
           <Row key={`${a.id}-${a.bankId}-${a.name}-${a.status}-${a.projected}-${a.tag}-${a.linkedTo}-${a.notes}`} kind="adhoc" id={a.id} ctx={ctx} canEdit={canEdit} label={a.name}>
             <input name="name" defaultValue={a.name} placeholder="Name" aria-label="Payment name" className={cell} />
             <StatusSelect value={a.status} options={BILL_STATUSES} />
@@ -449,8 +504,8 @@ export default async function MonthPage({ params }: { params: Promise<Params> })
       </Sheet>
 
       <Sheet id="income" summary={`${rows.incomes.length} · to arrive ${formatMoney(summary.pendingIncome)}`} icon={MdPayments} title="Income" hint="Paychecks from your schedules are added here on their own. Use Schedules to change them, and Add income for one-off pay." kind="income" ctx={ctx} addLabel="Add income" canEdit={canEdit} extraActions={<ManageSchedules spaceId={spaceId} ym={ym} monthName={monthLabel(ym)} schedules={schedules.map((sc) => ({ id: sc.id, label: sc.label, amount: sc.amount, frequency: sc.frequency, anchor: sc.anchor, account: sc.account }))} accounts={rows.banks.map((b) => b.name)} />} footer={<Total label="Still to arrive" value={formatMoney(summary.pendingIncome)} />}>
-        <Head grid={gridOf("income", canEdit)} labels={["What", "Date", "Amount", "Into", "Status"]} align="llrll" bulk={canEdit ? { formId: "bulk-income", noun: "income entries" } : undefined} />
-        {rows.incomes.map((i) => (
+        <Head grid={gridOf("income", canEdit)} cols={incomeCols} table="income" sort={sorts.income} bulk={canEdit ? { formId: "bulk-income", noun: "income entries" } : undefined} />
+        {sortBy(rows.incomes, sorts.income, incomeCols).map((i) => (
           <Row key={`${i.id}-${i.bankId}-${i.label}-${i.date}-${i.amount}-${i.status}`} kind="income" id={i.id} ctx={ctx} canEdit={canEdit} label={i.label || i.date}>
             <input name="label" defaultValue={i.label} placeholder="Paycheck" aria-label="Income label" className={cell} />
             <input name="date" type="date" defaultValue={i.date} aria-label="Date" className={cell} />
@@ -631,18 +686,33 @@ const ROW = "grid items-center gap-1.5 rounded-lg py-0.5 hover:bg-[color-mix(in_
 const PICK = "h-6 w-6 justify-self-center accent-[var(--accent)]";
 
 /**
- * A table's header row. `align` has one letter per label (l, r or c) and must match how that column's
- * cells align, so a heading sits over its numbers. For editors the first cell selects every row, which
- * the toolbar (BulkBar) acts on.
+ * One column of a table: its heading, how its cells align (l, r or c; it must match the cells, so a heading
+ * sits over its numbers), and, for a column that can be sorted, a stable key and the value to sort by.
  */
-function Head({ grid, labels, align, bulk }: { grid: string; labels: string[]; align: string; bulk?: { formId: string; noun: string } }) {
+type Column<T> = { label: string; align?: "l" | "r" | "c"; key?: string; get?: (row: T) => SortValue };
+
+type CookieJar = Awaited<ReturnType<typeof cookies>>;
+
+function readSort<T>(jar: CookieJar, table: SortTable, cols: Column<T>[]): Sort {
+  return parseSort(jar.get(sortCookie(table))?.value, cols.flatMap((c) => (c.key ? [c.key] : [])));
+}
+
+function sortBy<T>(rows: readonly T[], sort: Sort, cols: Column<T>[]): T[] {
+  return sortRows(rows, sort, Object.fromEntries(cols.flatMap((c) => (c.key && c.get ? [[c.key, c.get]] : []))));
+}
+
+/**
+ * A table's header row. Each sortable heading is a button that sorts the table by that column. For editors
+ * the first cell selects every row, which the toolbar (BulkBar) acts on.
+ */
+function Head<T>({ grid, cols, table, sort, bulk }: { grid: string; cols: Column<T>[]; table: SortTable; sort: Sort; bulk?: { formId: string; noun: string } }) {
   const side = { l: "text-left", r: "text-right", c: "text-center" } as const;
   return (
     <div className={`${HEAD} ${grid}`}>
       {bulk && <input type="checkbox" data-bulk-all={bulk.formId} aria-label={`Select all ${bulk.noun}`} className={PICK} />}
-      {labels.map((l, i) => (
-        <span key={i} className={`px-2 ${side[(align[i] ?? "l") as "l" | "r" | "c"]}`} aria-hidden>
-          {l}
+      {cols.map((c, i) => (
+        <span key={i} className={`min-w-0 px-2 ${side[c.align ?? "l"]}`} aria-hidden={c.key ? undefined : true}>
+          {c.key ? <SortButton table={table} column={c.key} label={c.label} sort={sort} align={c.align} /> : c.label}
         </span>
       ))}
     </div>
